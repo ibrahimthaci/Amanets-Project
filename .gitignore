@@ -1,0 +1,7 @@
+/amanet_context.md
+/.env*
+/.next/
+/.vercel/
+/node_modules/
+/next-env.d.ts
+*.tsbuildinfo
