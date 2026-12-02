@@ -5,12 +5,28 @@ import { isPromotionalPost, suggestReply } from "../app/suggest-reply.ts";
 test("answers the first-home cost question without assuming a purchase", () => {
   const draft = suggestReply("We’re saving for our first home. What costs surprised you?");
   assert.match(draft, /closing fees.*move-in expenses/i);
-  assert.match(draft, /which costs/i);
-  assert.doesNotMatch(draft, /congratulations|keys/i);
+  assert.doesNotMatch(draft, /congratulations|keys|when I bought|my first home/i);
   assert.match(
     suggestReply("First-time home buyers, what fees surprised you?"),
     /closing fees/i,
   );
+  assert.doesNotMatch(
+    suggestReply("First-time home buyers worry about fees. How long did closing take?"),
+    /move-in expenses/i,
+  );
+});
+
+test("chooses a concrete detail from a first-home memory and treats it as past", () => {
+  const draft = suggestReply(
+    "Also, I know information is important. When I bought my first home, minimum wage was $3.35. So there’s that.",
+  );
+  assert.match(draft, /\$3\.35/);
+  assert.match(draft, /minimum wage/i);
+  assert.doesNotMatch(draft, /information is important|congratulations|enjoy your new home/i);
+
+  const dated = suggestReply("I bought my first home in 1997. The deposit took me three years.");
+  assert.match(dated, /1997|three years/i);
+  assert.doesNotMatch(dated, /congratulations/i);
 });
 
 test("recognizes getting the keys as a first-home milestone", () => {
@@ -20,9 +36,17 @@ test("recognizes getting the keys as a first-home milestone", () => {
 });
 
 test("treats an ad using first-home terms as an offer", () => {
-  const draft = suggestReply("Looking for your first home? Open house this Sunday. #ad");
-  assert.match(draft, /open house this Sunday.*full details.*the offer/i);
-  assert.doesNotMatch(draft, /congratulations|insurance/i);
+  for (const text of [
+    "Open house Sunday. Could this be your first home? Contact our agent.",
+    "Looking for your first home? Open house this Sunday. #ad",
+    "Could this be your first home? Contact our agent for pricing.",
+    "Our renovated townhouse just hit the market 🎁 OPEN HOUSE Sat Dec 12, 11–1. Could this be your first home?",
+  ]) {
+    const draft = suggestReply(text);
+    assert.equal(isPromotionalPost(text), true);
+    assert.match(draft, /open house|listing|property|prospective buyers/i);
+    assert.doesNotMatch(draft, /you asked|congratulations|insurance|closing fees|my first home/i);
+  }
 });
 
 test("flags clear offers while preserving personal shopping discussions", () => {
@@ -34,6 +58,7 @@ test("flags clear offers while preserving personal shopping discussions", () => 
   assert.equal(isPromotionalPost("You can find the study here: https://example.com/paper"), false);
   assert.equal(isPromotionalPost("I found a stroller on sale yesterday. Has anyone used it?"), false);
   assert.equal(isPromotionalPost("What should I ask at an open house as a first-time buyer?"), false);
+  assert.equal(isPromotionalPost("What should I ask at the open house this Sunday?"), false);
 });
 
 test("responds to a family loss with sympathy and no sales offer", () => {
@@ -41,6 +66,9 @@ test("responds to a family loss with sympathy and no sales offer", () => {
   assert.match(draft, /sorry for your loss/i);
   assert.doesNotMatch(draft, /insurance|policy|offer/i);
   assert.match(suggestReply("I lost my dad last week."), /sorry for your loss/i);
+  const recentLoss = suggestReply("I lost my dad this week.");
+  assert.match(recentLoss, /sorry for your loss/i);
+  assert.doesNotMatch(recentLoss, /\?|insurance|policy|offer/i);
 });
 
 test("responds to the first-home buyers' risk without assuming it is the author's situation", () => {
@@ -80,10 +108,14 @@ test("does not turn ambiguous phrasing into a life event", () => {
 
 test("grounds drafts for unrelated search results in different details", () => {
   const question = suggestReply("What should I check before buying a used car? #cars");
-  const statement = suggestReply("I finally repaired the dashboard lights on my old Volvo. #cars");
+  const statement = suggestReply(
+    "I know this can be frustrating. I finally repaired the dashboard lights on my old Volvo. That's it. #cars",
+  );
 
-  assert.match(question, /before buying a used car\?/i);
+  assert.match(question, /service history|independent inspection/i);
+  assert.doesNotMatch(question, /when I bought|my car/i);
   assert.match(statement, /repaired the dashboard lights/i);
+  assert.doesNotMatch(statement, /can be frustrating|what do you wish more people understood/i);
   assert.notEqual(question, statement);
 });
 
@@ -93,5 +125,17 @@ test("does not carry links or tags into the reply and leaves sparse posts for ma
   );
   assert.match(draft, /tan seats/i);
   assert.doesNotMatch(draft, /https:|#cars|@shop/i);
+  assert.doesNotMatch(
+    suggestReply("How to repaint a door. See the tutorial at example.com/guides/repaint."),
+    /example\.com/i,
+  );
   assert.equal(suggestReply("#cars https://example.com"), "");
+});
+
+test("uses a practical detail instead of a guide’s estimated duration", () => {
+  const draft = suggestReply(
+    "Time needed: 45 minutes. How to Store a Ladder. Call a pro if the ladder has a damaged rung.",
+  );
+  assert.match(draft, /damaged rung/i);
+  assert.doesNotMatch(draft, /45 minutes/i);
 });

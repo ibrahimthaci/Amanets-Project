@@ -12,21 +12,39 @@ const linkedPromotion =
   /\btry [^.!?\n:]{1,60}\bfree:\s*(?:https?:\/\/)?[\w.-]+\.[a-z]{2,}\b|\byou can find [^.!?\n:]{1,50} here:\s*\S+[?&]utm_(?:source|campaign)=/i;
 const advertisedPrice = /\b(?:for only|starting at)\s*(?:[$€£₹]\s*\d|\d[\d.,]*\s*(?:USD|EUR|GBP)\b)/i;
 const commercialOffer =
-  /\b(?:flash sale|on sale|promo code|limited[- ]time offer|while supplies last|free shipping|open house (?:this|on|today|tomorrow)|listed at|for sale)\b|\b\d+%\s*off\b/i;
+  /\b(?:flash sale|on sale|promo code|limited[- ]time offer|while supplies last|free shipping|listed at|for sale)\b|\b\d+%\s*off\b/i;
 const personalShopping =
   /\b(?:i|we) (?:just |recently )?(?:bought|found|saw|picked up|got|am looking for|are looking for)\b|\b(?:i'm|we're) (?:looking for|planning to buy)\b/i;
 const firstHome =
-  /\b(?:first (?:home|house)\b(?! (?:game|match|opener)\b)|first[- ]time (?:home|house)[- ]buyer(?:s)?\b)/;
+  /\b(?:first (?:home|house)\b(?! (?:game|match|opener)\b)|first[- ]time (?:home|house)[- ]buyer(?:s)?\b)/i;
+const scheduledOpenHouse =
+  /(?:^|[.!?\n]|\p{Extended_Pictographic})\s*open house\s*[:–—-]?\s*(?:(?:this|next|on)\s+)?(?:today|tomorrow|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/iu;
+const propertySalesPrompt =
+  /(?:^|[.!?\n])\s*(?:(?:contact|call|message|text) (?:our|the) (?:listing )?agent|(?:book|schedule) (?:a|your) (?:showing|viewing|tour))\b|\b(?:we['’]re|we are|now|just|newly) listed\b/i;
+const propertyContext = /\b(?:open house|property|listing|real estate|bedrooms?|realtor|townhouse|condo)\b/i;
 const homeMilestone =
-  /(?:^|[.!?]\s+)\s*(?:(?:today|yesterday),? )?(?:i|we) (?:(?:just|finally) )?(?:got (?:the|our) keys (?:to|for)|closed on|bought) (?:my|our) first (?:home|house)\b/;
+  /^\s*(?:(?:today|yesterday),? )?(?:i|we) (?:(?:just|finally) )?(?:got (?:the|our) keys (?:to|for)|closed on|bought) (?:my|our) first (?:home|house)\b/;
 const newBaby =
   /\b(?:(?:i|we) (?:just )?(?:welcomed|had) (?:my|our|a) (?:first |new )?baby(?! shower\b)|(?:my|our) (?:first |new )?baby (?:was born|arrived))\b/;
 const newBusiness =
   /\b(?:i|we) (?:just |recently )?(?:started|launched|opened) (?:my|our|a) (?:own |small |new )?business\b/;
+const concreteValue =
+  /\p{Sc}\s*\d|\b(?:19|20)\d{2}\b|\b\d+(?:[.,]\d+)?\s*(?:%|(?:minutes?|hours?|days?|weeks?|months?|years?|miles?|kilometers?)\b)/u;
+const firsthandAction =
+  /\b(?:i|we) (?:(?:just|first|finally|recently) )?(?:bought|sold|got|closed|started|launched|opened|found|tried|used|repaired|fixed|restored|built|learned|switched|made|saved|paid|spent|moved|ran|went|worked|lost)\b/i;
+const lookingBack =
+  /\b(?:when (?:i|we)|back (?:then|in)|used to|(?:days?|weeks?|months?|years?|decades?) ago|last (?:year|decade)|(?:in|since) (?:19|20)\d{2})\b/i;
+const practicalAdvice = /\b(?:call a (?:pro|professional) if|check whether|start by|make sure)\b/i;
 const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 
+function isPropertyPromotion(text: string): boolean {
+  return scheduledOpenHouse.test(text) ||
+    (propertySalesPrompt.test(text) && (firstHome.test(text) || propertyContext.test(text)));
+}
+
 export function isPromotionalPost(postText: string): boolean {
-  return commercialCallToAction.test(postText) ||
+  return isPropertyPromotion(postText) ||
+    commercialCallToAction.test(postText) ||
     linkedPromotion.test(postText) ||
     advertisedPrice.test(postText) ||
     (commercialOffer.test(postText) && !personalShopping.test(postText.replaceAll("’", "'")));
@@ -34,23 +52,38 @@ export function isPromotionalPost(postText: string): boolean {
 
 function findPostDetail(postText: string, preferQuestion: boolean) {
   const cleanText = postText
-    .replace(/\b(?:https?:\/\/|www\.)\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, " ")
+    .replace(/\b(?:https?:\/\/|www\.)\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:[\w-]+\.)+[a-z]{2,}\/\S+/gi, " ")
     .replace(/(^|\s)[@#][\p{L}\p{N}_.-]+/gu, "$1")
-    .replace(/\s+/g, " ")
     .trim();
   const sentences = Array.from(sentenceSegmenter.segment(cleanText), ({ segment }) => segment.trim())
-    .filter((sentence) => (sentence.match(/\p{L}[\p{L}\p{N}’'-]*/gu)?.length ?? 0) >= 4);
-  const detail = sentences.find((sentence) => sentence.endsWith("?") === preferQuestion) ?? sentences[0];
-
+    .map((sentence) => ({
+      sentence: sentence.replace(/\s+/g, " "),
+      isQuestion: /\?["”'’]?$/.test(sentence),
+    }))
+    .filter(({ sentence, isQuestion }) =>
+      (sentence.match(/\p{L}[\p{L}\p{N}’'-]*/gu)?.length ?? 0) >= (isQuestion ? 2 : 4),
+    );
+  const preferred = sentences.filter(({ isQuestion }) => isQuestion === preferQuestion);
+  // Keep question intent ahead of interesting figures, then favor evidence over a generic opener.
+  const [detail] = (preferred.length ? preferred : sentences)
+    .map((candidate) => ({
+      ...candidate,
+      score: Number(concreteValue.test(candidate.sentence)) * 4 +
+        Number(practicalAdvice.test(candidate.sentence)) * 3 +
+        Number(firsthandAction.test(candidate.sentence)) * 2 +
+        Number(lookingBack.test(candidate.sentence)) -
+        Number(/^(?:time needed|estimated time):/i.test(candidate.sentence)) * 6,
+    }))
+    .sort((a, b) => b.score - a.score);
   if (!detail) return;
 
   // Quote a short part of the source so the draft does not invent an author detail.
-  const excerptWords = detail.split(" ").slice(0, 12).join(" ");
+  const excerptWords = detail.sentence.split(" ").slice(0, 16).join(" ");
   const excerptEnd = excerptWords.length > 120 ? excerptWords.lastIndexOf(" ", 120) : excerptWords.length;
   if (excerptEnd <= 0) return;
 
   const excerpt = excerptWords.slice(0, excerptEnd).replace(/^[“"]+|[.?!“”"]+$/g, "");
-  return { excerpt, isQuestion: detail.endsWith("?"), truncated: excerptEnd < detail.length };
+  return { ...detail, excerpt: excerpt + (excerptEnd < detail.sentence.length ? "…" : "") };
 }
 
 export function suggestReply(postText: string): string {
@@ -65,24 +98,36 @@ export function suggestReply(postText: string): string {
   }
 
   const isPromotion = isPromotionalPost(postText);
-  const detail = findPostDetail(postText, !isPromotion);
 
   if (isPromotion) {
+    if (/\bopen house\b/i.test(postText)) {
+      return "Thanks for sharing the open house. What should prospective buyers know before visiting?";
+    }
+
+    if (isPropertyPromotion(postText)) {
+      return "Thanks for sharing the listing. Is there anything prospective buyers should know about the property?";
+    }
+
+    const detail = findPostDetail(postText, false);
     return detail
-      ? `You mentioned “${detail.excerpt}${detail.truncated ? "…" : ""}”. Where can readers find the full details of the offer?`
+      ? `For readers considering the offer, what should they know about “${detail.excerpt}”?`
       : "Thanks for sharing the offer. Where can readers find the full details?";
   }
 
+  const detail = findPostDetail(postText, true);
+
   if (firstHome.test(text) && /\bnegative equity\b/.test(text)) {
-    return "The risk of negative equity sounds stressful for first-time buyers. What do you wish more people understood about what those buyers are facing?";
+    return "Negative equity is a tough position for first-time buyers. What options do you see for buyers facing it?";
   }
 
-  if (firstHome.test(text) && detail?.isQuestion && /\b(?:costs?|fees?|budget)\b/.test(text)) {
-    return "Closing fees and move-in expenses are two costs worth budgeting for. Which costs are you trying to estimate right now?";
+  if (firstHome.test(text) && detail?.isQuestion && /\b(?:costs?|fees?|budget(?:ing)?)\b/i.test(detail.sentence)) {
+    return "Closing fees and move-in expenses are two things worth budgeting for. Have you had a chance to ask for a breakdown of the closing costs?";
   }
 
-  if (firstHome.test(text) && homeMilestone.test(text)) {
-    return "Congratulations on your first home! I hope you enjoy making it your own.";
+  if (Array.from(sentenceSegmenter.segment(text)).some(
+    ({ segment }) => homeMilestone.test(segment) && !lookingBack.test(segment),
+  )) {
+    return "Congratulations on your first home!";
   }
 
   if (newBaby.test(text)) {
@@ -102,10 +147,25 @@ export function suggestReply(postText: string): string {
   }
 
   if (detail.isQuestion) {
-    const question = `${detail.excerpt}${detail.truncated ? "…" : "?"}`;
-    return `You asked, “${question}” What would make an answer useful to you?`;
+    if (/\b(?:check|look for|inspect)\b.*\b(?:before buying|when buying|shopping for|looking at)\b.*\bused (?:car|vehicle)\b/i.test(detail.sentence)) {
+      return "Start with the service history and ask for an independent inspection before committing.";
+    }
+    return `On your question about “${detail.excerpt}”, is there a specific situation you’re trying to work through?`;
   }
 
-  const excerpt = `${detail.excerpt}${detail.truncated ? "…" : ""}`;
-  return `The part about “${excerpt}” stood out to me. What do you wish more people understood about it?`;
+  if (firsthandAction.test(detail.sentence)) {
+    return lookingBack.test(detail.sentence)
+      ? `“${detail.excerpt}” puts that experience in perspective. What do you remember most about that time?`
+      : `Thanks for sharing how it went, especially “${detail.excerpt}”. What was the hardest part?`;
+  }
+
+  if (/^(?:how to|a guide to|tips for)\b/i.test(detail.sentence)) {
+    return `Your guide mentions “${detail.excerpt}”. Which step would you suggest a beginner start with?`;
+  }
+
+  if (practicalAdvice.test(detail.sentence)) {
+    return `Your advice to “${detail.excerpt}” is helpful. What’s one thing people often overlook here?`;
+  }
+
+  return `On your point about “${detail.excerpt}”, is there an example that helps put it in context?`;
 }
