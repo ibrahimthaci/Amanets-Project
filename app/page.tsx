@@ -1,7 +1,9 @@
-import { searchBluesky } from "./bluesky";
-import { suggestReply } from "./suggest-reply";
+import Form from "next/form";
+import { MAX_SEARCH_QUERY_LENGTH } from "./bluesky";
+import { SearchButton } from "./search-button";
+import { SearchResults } from "./search-results";
+import { searchReviewPosts } from "./search-review-posts";
 
-const MAX_QUERY_LENGTH = 200;
 const EXAMPLES = ["first home", "started my business"];
 
 export default async function Home({
@@ -11,8 +13,8 @@ export default async function Home({
 }) {
   const { q } = await searchParams;
   const query = typeof q === "string" ? q.trim() : "";
-  const invalid = query.length > MAX_QUERY_LENGTH;
-  const result = query && !invalid ? await searchBluesky(query) : undefined;
+  const invalid = query.length > MAX_SEARCH_QUERY_LENGTH;
+  const result = query && !invalid ? await searchReviewPosts(query) : undefined;
 
   return (
     <main className="shell">
@@ -22,21 +24,22 @@ export default async function Home({
         <p>Find public Bluesky posts and review a suggested reply for each one.</p>
       </header>
 
-      <form action="/" method="get" role="search">
+      <Form action="/" role="search">
         <label htmlFor="query">Keyword, phrase, or hashtag</label>
         <div className="search-row">
           <input
             id="query"
+            key={query}
             type="search"
             name="q"
             placeholder='e.g. "first home" or #SmallBusiness'
-            defaultValue={query.slice(0, MAX_QUERY_LENGTH)}
-            maxLength={MAX_QUERY_LENGTH}
+            defaultValue={query.slice(0, MAX_SEARCH_QUERY_LENGTH)}
+            maxLength={MAX_SEARCH_QUERY_LENGTH}
             required
           />
-          <button type="submit">Search</button>
+          <SearchButton />
         </div>
-      </form>
+      </Form>
       <nav className="examples" aria-label="Example searches">
         <span>Try</span>
         {EXAMPLES.map((example) => (
@@ -47,7 +50,7 @@ export default async function Home({
       </nav>
 
       {invalid && (
-        <p className="status" role="alert">Enter up to {MAX_QUERY_LENGTH} characters.</p>
+        <p className="status" role="alert">Enter up to {MAX_SEARCH_QUERY_LENGTH} characters.</p>
       )}
 
       {result?.status === "unavailable" && (
@@ -57,31 +60,12 @@ export default async function Home({
       )}
 
       {result?.status === "success" && (
-        <section aria-label="Search results">
-          {result.posts.length === 0 ? (
-            <p className="status">No posts found for this search.</p>
-          ) : (
-            <ul className="posts">
-              {result.posts.map((post, index) => (
-                <li key={post.uri}>
-                  <article>
-                    <h2>@{post.handle}</h2>
-                    <p dir="auto">{post.text}</p>
-                    <a href={post.url}>View original post</a>
-                    <div className="reply">
-                      <label htmlFor={`draft-${index}`}>Suggested reply</label>
-                      <textarea
-                        id={`draft-${index}`}
-                        rows={3}
-                        defaultValue={suggestReply(post.text)}
-                      />
-                    </div>
-                  </article>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <SearchResults
+          key={JSON.stringify([query, result.cursor, result.posts.map((post) => post.uri)])}
+          query={query}
+          initialPosts={result.posts}
+          initialCursor={result.cursor}
+        />
       )}
     </main>
   );

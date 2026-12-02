@@ -1,4 +1,5 @@
 const SEARCH_ENDPOINT = "https://api.bsky.app/xrpc/app.bsky.feed.searchPosts";
+export const MAX_SEARCH_QUERY_LENGTH = 200;
 
 type BlueskyPost = {
   uri?: string;
@@ -10,16 +11,17 @@ type BlueskyPost = {
   record?: { text?: string };
 };
 
-type Post = { uri: string; handle: string; text: string; url: string };
+export type Post = { uri: string; handle: string; text: string; url: string };
 
 type SearchResult =
-  | { status: "success"; posts: Post[] }
+  | { status: "success"; posts: Post[]; cursor: string | null }
   | { status: "unavailable" };
 
-export async function searchBluesky(query: string): Promise<SearchResult> {
+export async function searchBluesky(query: string, cursor?: string): Promise<SearchResult> {
   const url = new URL(SEARCH_ENDPOINT);
   url.searchParams.set("q", query);
-  url.searchParams.set("limit", "10");
+  url.searchParams.set("limit", "50");
+  if (cursor) url.searchParams.set("cursor", cursor);
 
   try {
     const response = await fetch(url, {
@@ -31,17 +33,19 @@ export async function searchBluesky(query: string): Promise<SearchResult> {
       return { status: "unavailable" };
     }
 
-    const data: { posts?: BlueskyPost[] } = await response.json();
+    const data: { posts?: BlueskyPost[]; cursor?: unknown } = await response.json();
     if (!Array.isArray(data?.posts)) {
       return { status: "unavailable" };
     }
 
+    const seen = new Set<string>();
     const posts = data.posts.flatMap((post): Post[] => {
       const author = post?.author;
       const text = post?.record?.text;
       const uri = post?.uri;
       if (
         typeof uri !== "string" ||
+        seen.has(uri) ||
         typeof author?.handle !== "string" ||
         !author.handle.trim() ||
         typeof text !== "string" ||
@@ -67,6 +71,7 @@ export async function searchBluesky(query: string): Promise<SearchResult> {
         return [];
       }
 
+      seen.add(uri);
       return [{
         uri,
         handle: author.handle,
@@ -75,7 +80,12 @@ export async function searchBluesky(query: string): Promise<SearchResult> {
       }];
     });
 
-    return { status: "success", posts };
+    const nextCursor = typeof data.cursor === "string" &&
+      data.cursor.trim() && data.cursor.length <= 4096 && data.cursor !== cursor
+      ? data.cursor
+      : null;
+
+    return { status: "success", posts, cursor: nextCursor };
   } catch {
     return { status: "unavailable" };
   }

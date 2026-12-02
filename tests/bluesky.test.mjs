@@ -27,11 +27,15 @@ test("sends the hashtag as the query and honors logged-out visibility", async (t
       ...hiddenPost,
       author: { ...hiddenPost.author, labels: { val: "!no-unauthenticated" } },
     };
-    return Response.json({ posts: [malformedPost, publicPost, unreadableLabels, hiddenPost] });
+    return Response.json({
+      posts: [malformedPost, publicPost, publicPost, unreadableLabels, hiddenPost],
+      cursor: "next batch",
+    });
   });
 
   assert.deepEqual(await searchBluesky("#SmallBusiness"), {
     status: "success",
+    cursor: "next batch",
     posts: [{
       uri: publicPost.uri,
       handle: publicPost.author.handle,
@@ -43,11 +47,27 @@ test("sends the hashtag as the query and honors logged-out visibility", async (t
 
 test("distinguishes zero results from a Bluesky failure", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ posts: [] }));
-  assert.deepEqual(await searchBluesky("nothing"), { status: "success", posts: [] });
+  assert.deepEqual(await searchBluesky("nothing"), { status: "success", posts: [], cursor: null });
 
   fetch.mock.mockImplementation(async () => new Response("Unavailable", { status: 503 }));
   assert.deepEqual(await searchBluesky("outage"), { status: "unavailable" });
 
   fetch.mock.mockImplementation(async () => { throw new Error("Network error"); });
   assert.deepEqual(await searchBluesky("offline"), { status: "unavailable" });
+});
+
+test("passes an opaque cursor to Bluesky and stops when the service repeats it", async (t) => {
+  const cursor = "next+/=: page";
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url.searchParams.get("q"), "#cars");
+    assert.equal(url.searchParams.get("cursor"), cursor);
+    assert.equal(url.searchParams.get("limit"), "50");
+    return Response.json({ posts: [], cursor });
+  });
+
+  assert.deepEqual(await searchBluesky("#cars", cursor), {
+    status: "success",
+    posts: [],
+    cursor: null,
+  });
 });
