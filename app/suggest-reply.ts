@@ -26,8 +26,10 @@ const homeMilestone =
   /^\s*(?:(?:today|yesterday),? )?(?:i|we) (?:(?:just|finally) )?(?:got (?:the|our) keys (?:to|for)|closed on|bought) (?:my|our) first (?:home|house)\b/;
 const newBaby =
   /\b(?:(?:i|we) (?:just )?(?:welcomed|had) (?:my|our|a) (?:first |new )?baby(?! shower\b)|(?:my|our) (?:first |new )?baby (?:was born|arrived))\b/;
-const newBusiness =
-  /\b(?:i|we) (?:just |recently )?(?:started|launched|opened) (?:my|our|a) (?:own |small |new )?business\b/;
+const businessStart =
+  /\b(?:i|we) (?:(just|recently|first) )?(?:started|launched|opened) (?:my|our|a) (?:own |small |new )?business\b/i;
+const shortTimeAgo = /^(\d+) (days?|weeks?|months?) ago\b/i;
+const recentDate = /^(?:today|yesterday|(?:this|last) (?:week|month))\b/i;
 const concreteValue =
   /\p{Sc}\s*\d|\b(?:19|20)\d{2}\b|\b\d+(?:[.,]\d+)?\s*(?:%|(?:minutes?|hours?|days?|weeks?|months?|years?|miles?|kilometers?)\b)/u;
 const firsthandAction =
@@ -86,6 +88,58 @@ function findPostDetail(postText: string, preferQuestion: boolean) {
   return { ...detail, excerpt: excerpt + (excerptEnd < detail.sentence.length ? "…" : "") };
 }
 
+function suggestBusinessReply(postText: string) {
+  const start = businessStart.exec(postText);
+  if (!start) return;
+  const context = sentenceSegmenter.segment(postText).containing(start.index);
+  if (!context) return;
+
+  const offset = start.index - context.index;
+  const before = context.segment.slice(0, offset).trim();
+  const after = context.segment.slice(offset + start[0].length).trim();
+  const friend = /\bmy friend (?:said|wrote|told me)(?:\s+that)?[,:"“‘'\s]*$/i.test(before);
+  const quoted = /^["“‘']/.test(postText.trimStart()) || /["“‘']$/.test(before) ||
+    /\b(?:said|wrote|posted|told me|told us)(?:[,\s:]|\s+that)*$/i.test(before);
+
+  // When the start explains a later decision, reply to the decision and its stated purpose.
+  const decision = /\b(?:decision|decided) to ([^.!?:]+?) and (?:get back to|go back to|return to) why$/i.exec(before)?.[1];
+  const purpose = /^(?:in the first place\s*)?:\s*(?:to\s+)?([^.!?;"”\n]+)/i.exec(after)?.[1]?.trim();
+  if (decision && purpose) {
+    return quoted
+      ? `The decision to ${decision} so they could ${purpose} stood out. What drew you to that story?`
+      : `You decided to ${decision} so you could ${purpose}. What helped you make that change?`;
+  }
+
+  if (friend) return "Thanks for sharing your friend’s story. What stood out to you about it?";
+  if (quoted) return "What stood out to you about the experience described in that quote?";
+
+  const year = /^(?:in|back in)\s+((?:19|20)\d{2})\b/i.exec(after)?.[1];
+  if (year) return `What has changed the most since you started the business in ${year}?`;
+
+  // A recent date must modify a firsthand launch, rather than a mention inside another statement.
+  const duration = shortTimeAgo.exec(after);
+  const recentDuration = duration && Number(duration[1]) <= (
+    /^day/i.test(duration[2]) ? 31 : /^week/i.test(duration[2]) ? 4 : 1
+  );
+  const beforeDate = recentDate.exec(before)?.[0] === before.replace(/,$/, "");
+  const recentStart = duration ? recentDuration :
+    /^(?:just|recently)$/i.test(start[1] ?? "") || beforeDate || recentDate.test(after);
+  if ((!before || beforeDate) && recentStart) {
+    const bookings = /\b(?:and (?:am|are)|i(?: am|['’]m)|we(?: are|['’]re)) (?:now |already )?booked(?: up)? (\d+ (?:days?|weeks?|months?)) (?:out|ahead|in advance)\b/i.exec(after)?.[1];
+    return bookings
+      ? `Congratulations on starting your business! Being booked ${bookings} ahead already is a big milestone.`
+      : "Congratulations on starting your business! What was the first step that made it feel real?";
+  }
+
+  if (lookingBack.test(context.segment)) {
+    return "What has changed most since those early days of the business?";
+  }
+
+  if (!before && /^[.!]*$/.test(after)) {
+    return "What first made you want to start your business?";
+  }
+}
+
 export function suggestReply(postText: string): string {
   const text = postText.toLowerCase().replaceAll("’", "'");
 
@@ -138,9 +192,8 @@ export function suggestReply(postText: string): string {
     return "Congratulations on welcoming your baby! Wishing your family plenty of quiet moments together as you settle in.";
   }
 
-  if (newBusiness.test(text)) {
-    return "Congratulations on starting your business! What has surprised you most about getting it off the ground?";
-  }
+  const businessReply = suggestBusinessReply(postText);
+  if (businessReply) return businessReply;
 
   if (!detail) {
     return "";

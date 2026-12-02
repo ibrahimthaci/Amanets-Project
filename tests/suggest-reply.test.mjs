@@ -96,6 +96,64 @@ test("responds gently when a birth announcement mentions loss or intensive care"
   }
 });
 
+test("congratulates a recent business launch and mentions the bookings already made", () => {
+  const draft = suggestReply("I started my business 3 weeks ago and am now booked 3 months out.");
+  assert.match(draft, /congrats|congratulations/i);
+  assert.match(draft, /booked.*(?:3|three) months/i);
+
+  const anotherLaunch = suggestReply("We opened our business 4 days ago and are already booked 6 weeks ahead.");
+  assert.match(anotherLaunch, /congrats|congratulations/i);
+  assert.match(anotherLaunch, /booked.*(?:6|six) weeks/i);
+  assert.match(suggestReply("Today, I started my business!"), /congrats|congratulations/i);
+});
+
+test("responds to an old business milestone as a memory", () => {
+  for (const year of [1989, 1997]) {
+    const draft = suggestReply(`I used those when I started my business in ${year}!`);
+    assert.match(draft, /chang|back then|early days/i);
+    assert.doesNotMatch(draft, /congrats|congratulations|software|equipment|tools/i);
+  }
+  assert.doesNotMatch(
+    suggestReply("I started my business 18 months ago."),
+    /congrats|congratulations/i,
+  );
+  assert.doesNotMatch(
+    suggestReply("Today I was thinking about when I started my business last week."),
+    /congrats|congratulations/i,
+  );
+});
+
+test("addresses the current decision when the launch explains the original purpose", () => {
+  const draft = suggestReply(
+    "This past spring, I finally made the difficult decision to end lunch service and get back to why I started my business in the first place: to make great pasta.",
+  );
+  assert.match(draft, /end lunch service/i);
+  assert.match(draft, /(?:make|making) great pasta/i);
+  assert.doesNotMatch(draft, /congrats|congratulations/i);
+
+  const quoted = suggestReply(
+    "“I decided to stop taking custom orders and go back to why I started my business: to design furniture.”",
+  );
+  assert.match(quoted, /custom orders.*design furniture/i);
+  assert.doesNotMatch(quoted, /you decided|your business|congratulations/i);
+});
+
+test("keeps a reported business launch with the person quoted", () => {
+  const draft = suggestReply("My friend said, ‘I started my business last week.’");
+  assert.match(draft, /your friend/i);
+  assert.doesNotMatch(draft, /your business|congrats|congratulations/i);
+  assert.doesNotMatch(
+    suggestReply("“I started my business last week.” — Alex"),
+    /your business|congrats|congratulations/i,
+  );
+});
+
+test("asks about an undated business launch without assuming it is recent", () => {
+  const draft = suggestReply("I started my business");
+  assert.match(draft, /business/i);
+  assert.doesNotMatch(draft, /congrats|congratulations|recent|getting it off the ground/i);
+});
+
 test("does not turn ambiguous phrasing into a life event", () => {
   assert.doesNotMatch(suggestReply("How much did your first home game cost?"), /closing fees/i);
   assert.doesNotMatch(suggestReply("We haven’t got the keys to our first home."), /congratulations/i);
